@@ -11,16 +11,18 @@ The API is defined in `proto/blitz/v1` (package `blitz.v1`) and served with [Con
 
 | Proto | Service | RPCs |
 |---|---|---|
-| `session.proto`, `turn.proto` | `SessionService` | 32 |
-| `workspace.proto` | `WorkspaceService` | 175 |
-| `config.proto` | `ConfigService` | 97 |
-| `file.proto` | `FileService` | 20 |
+| `session.proto`, `turn.proto` | `SessionService` | 40 |
+| `workspace.proto` | `WorkspaceService` | 170 |
+| `config.proto` | `ConfigService` | 90 |
+| `file.proto` | `FileService` | 24 |
 | `worker.proto` | `WorkerService` | 19 |
-| `language.proto` | `LanguageService` | 12 |
+| `language.proto` | `LanguageService` | 13 |
+| `scratch.proto` | `ScratchService` | 9 |
 | `terminal.proto` | `TerminalService` | 6 |
+| `environment.proto` | `EnvironmentService` | 4 |
 | `voice.proto` | `VoiceService` | 3 |
 
-(As of 2026-11-26; the API reference below is generated and always current.)
+Total: **378 RPCs** across 10 services (the [API reference](api/_index.md) is generated from the protos and always current).
 
 The [API reference](api/_index.md) has every message, enum and RPC, with class diagrams, generated from the protos.
 
@@ -55,3 +57,29 @@ In process, the engine asks an approver function and waits. In the service, a br
 ## Why a Unix socket
 
 The service runs shell commands for you, so it must be reachable only by you. It listens on `~/.blitz/run/blitz.sock` in an owner-only directory, created and restricted before the socket exists, and never on a network port. The desktop app's page, which can't open a socket, reaches it through a proxy in the app's own process, not a listener.
+
+## Additive protobuf fields & plugin index broker
+
+As part of URN-namespaced plugin indexing (`spec 023`), the Connect RPC API introduces additive protobuf fields with zero breaking changes:
+
+### Search & Graph Protobuf Extensions
+
+- `SearchWorkspaceRequest.namespaces` (`repeated string`, tag 8): optional list of canonical URN namespaces (`urn:blitz:workspaces:<uuid>`, `urn:blitz:plugins:<name>`) to search or federate across via Reciprocal Rank Fusion. Defaults strictly to current workspace URN when omitted.
+- `SearchHit.namespace` (string, tag 10) & `SearchHit.urn` (string, tag 11): originating namespace and canonical resource URN of each search hit.
+- `SearchStatus.phase` (string, tag 14), `SearchStatus.progress_done` (int32, tag 15), and `SearchStatus.progress_total` (int32, tag 16): active background indexing phase (`idle`, `scanning`, `embedding`, `clustering`, etc.) and progress counters.
+- `QueryGraphRequest.namespace` (string, tag 10): optional URN namespace targeting a specific plugin subgraph or workspace knowledge graph.
+- `GraphNode.namespace` (string, tag 11) & `GraphNode.urn` (string, tag 12): provenance namespace and canonical resource URN.
+- `PluginIndexCapability` message: describes declared `[index]` capabilities (`search`, `graph`, `embeddings`, `max_docs`, `reason`). Appears on `PluginReview.index`, `WorkspacePlugin.index`, and `InstalledPlugin.index`.
+
+### Plugin Index Management RPCs
+
+In `ConfigService` (`proto/blitz/v1/config.proto`):
+- `GetPluginIndexStatus(GetPluginIndexStatusRequest) returns (GetPluginIndexStatusResponse)`: returns `PluginIndexStatus` including `plugin`, `namespace`, `dir`, `open`, `docs`, `nodes`, `edges`, `communities`, and `quotas`.
+- `ClearPluginIndex(ClearPluginIndexRequest) returns (ClearPluginIndexResponse)`: cleanly purges the plugin's isolated search and graph index database under `~/.blitz/plugins/<name>/index/`.
+
+### PluginIndexBroker Lifecycle
+
+When a plugin command, hook, or MCP server with `index = ["read", "write"]` executes:
+1. `Workspace` creates a scoped lease from `PluginIndexBroker` (`pkg/engine/pluginindex.Broker`), generating a 32-byte constant-time bearer token bound strictly to `urn:blitz:plugins:<plugin-name>`.
+2. The broker injects `BLITZ_INDEX_URL` (loopback HTTP), `BLITZ_INDEX_SOCKET` (isolated per-lease Unix socket for offline/network-denied sandboxes), `BLITZ_INDEX_BROKER_TOKEN`, and `BLITZ_INDEX_NAMESPACE`.
+3. The broker validates bearer tokens, enforces request body size limits (`4 MiB`), applies per-lease rate limiting (`60 rps`, `120 burst`), routes upsert/delete/query calls to the plugin's isolated index manager, and closes/cleans up ephemeral leases upon command termination.

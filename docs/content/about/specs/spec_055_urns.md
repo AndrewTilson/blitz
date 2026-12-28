@@ -60,6 +60,16 @@ A resource name fixes that. Each thing has one name made only of IDs, which neve
 
   Without a path it's all of the run's artifacts; with one, one file.
 - **RN-13** A new kind is added here first, with how it's kept (RN-20). An unknown kind is refused by `Parse`, so a typo is an error, not a name nobody can find.
+- **RN-14** Local plugin indexes use the `plugins` kind:
+
+  ```
+  urn:blitz:plugins:<plugin-name>
+  urn:blitz:plugins:<plugin-name>:<partition>
+  urn:blitz:plugins:<plugin-name>:<partition>/<path>
+  urn:blitz:plugins:<plugin-name>/<path>
+  ```
+
+  `<plugin-name>` and optional `<partition>` match `[a-z0-9][a-z0-9._-]{0,63}` (lower-cased on `Parse`). Local workspaces without an enterprise UUID derive a deterministic RFC 4122 UUIDv5 from their canonical directory path (`urn:blitz:workspaces:<uuid>`). All enterprise kinds (`users`, `groups`, `workspaces`, `jobs`, `runs`, `content`, `artifacts`) remain strictly UUID-validated.
 
 ## 4. Where things are kept
 
@@ -91,4 +101,4 @@ A resource name fixes that. Each thing has one name made only of IDs, which neve
 
 ## 6. On this computer
 
-- **RN-40** Blitz itself reads and writes names only for things it gets from an organization's service: a run's artifacts, a job, a workspace it syncs. It doesn't give names to things kept only on this computer; a local kind, if one is wanted, is added here first (RN-13).
+- **RN-40** Aside from the local `plugins` kind registered in RN-14 (and workspace URN qualification for local search/graph indexing), Blitz itself reads and writes names only for things it gets from an organization's service: a run's artifacts, a job, a workspace it syncs. Any further local kind is added here first (RN-13).
