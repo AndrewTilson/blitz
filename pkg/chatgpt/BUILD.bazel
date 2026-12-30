@@ -1,0 +1,32 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "chatgpt",
+    srcs = [
+        "plan.go",
+        "storage_other.go",
+        "storage_windows.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/chatgpt",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/atomicfile",
+        "@com_github_golang_jwt_jwt_v5//:jwt",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_micahparks_keyfunc_v3//:keyfunc",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+go_test(
+    name = "chatgpt_test",
+    srcs = ["plan_test.go"],
+    embed = [":chatgpt"],
+)

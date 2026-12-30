@@ -148,6 +148,9 @@ func openAICompatEndpoint(c config.OpenAIConfig, provider string) (apiKey, baseU
 // current key. Ollama's own base_url wins over [llm.openai]'s.
 func openAIKey(ctx context.Context, llm config.LLMConfig, provider string, pol retryPolicy) (string, string, []option.RequestOption, error) {
 	c := llm.OpenAI
+	if provider == "openai" && c.Auth == "chatgpt" {
+		return planOptions(pol)
+	}
 	if provider == "ollama" && llm.Ollama.BaseURL != "" {
 		c.BaseURL = llm.Ollama.BaseURL
 	}
@@ -328,6 +331,9 @@ func buildProviderModel(ctx context.Context, cfg *config.Config, provider, model
 				modelName = cfg.LLM.Anthropic.Model
 			}
 			return newAnthropicModel(ctx, cfg.LLM.Anthropic, modelName, pol.anthropicOptions()...)
+		}
+		if cfg.LLM.OpenAI.Auth == "chatgpt" {
+			return buildProviderModel(ctx, cfg, "openai", modelName)
 		}
 		if cfg.LLM.OpenAI.APIKey != "" || cfg.LLM.OpenAI.BaseURL != "" {
 			apiKey := cfg.LLM.OpenAI.APIKey

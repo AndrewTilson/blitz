@@ -231,6 +231,7 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
       () => setOrg(null),
     );
   }, [workspace]);
+  const [planLogin, setPlanLogin] = useState<AbortController>();
   const [facts, refreshFacts] = useProviderFacts(workspace, desc, org);
   const keyCheck = useKeyCheck(workspace, choice.provider, choice.method, choice.key);
 
@@ -289,6 +290,26 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
   const apiTouched = isAPI && !sameApiForm(choice.api, saved.api);
   const blocked = !!modelCheck.error || apiProblems.length > 0;
   const listsModels = menuProviders.includes(choice.provider);
+
+  const plan = facts?.signIns.chatgpt;
+  const usingPlan = desc.providers.find((p) => p.name === "openai")?.auth === "chatgpt";
+  const connectPlan = () => act(async () => {
+    const ctl = new AbortController();
+    setPlanLogin(ctl);
+    try {
+      for await (const event of config.signIn({ provider: "chatgpt", profile: plan?.signedIn && !usingPlan ? "existing" : "" }, { signal: ctl.signal })) {
+        if (event.url) {
+          const url = new URL(event.url);
+          if (url.origin !== "https://auth.openai.com" || url.pathname !== "/api/accounts/authorize") throw new Error(t("desktop.keys.plan.address"));
+          await openURL(event.url);
+        }
+        if (event.done) return {};
+      }
+      throw new Error(t("desktop.keys.plan.ended"));
+    } finally {
+      setPlanLogin(undefined);
+    }
+  }, t("desktop.keys.plan.done"), true);
 
   const save = () =>
     dirty &&
@@ -846,12 +867,37 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
                 {t("desktop.keys.use")}
               </Button>
             )}
-            {keyPages["openai"] && !hasKey(desc.providers.find((p) => p.name === "openai")) && (
+            {!usingPlan && keyPages["openai"] && !hasKey(desc.providers.find((p) => p.name === "openai")) && (
               <Button small icon={mdiOpenInNew} onClick={() => void openURL(keyPages["openai"])}>
                 {t("desktop.keys.get_key")}
               </Button>
             )}
           </div>
+          {!workspace && (
+            <section className="field single">
+              <span className="t-title-sm">{t("desktop.keys.plan.title")}</span>
+              <span className="muted">
+                {planLogin ? t("desktop.keys.plan.waiting") :
+                  usingPlan && plan?.signedIn ? t("desktop.keys.plan.connected", { account: plan.detail || "" }) :
+                  t("desktop.keys.plan.intro")}
+              </span>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                {planLogin ? <Button small onClick={() => planLogin.abort()}>{t("desktop.keys.plan.cancel")}</Button> :
+                  <Button small variant="filled" disabled={busy} onClick={() => void connectPlan()}>
+                    {usingPlan && plan?.signedIn ? t("desktop.keys.plan.reconnect") : plan?.signedIn ? t("desktop.keys.plan.reuse") : t("desktop.keys.plan.continue")}
+                  </Button>}
+                {plan?.signedIn && <Button small disabled={busy} onClick={() => void act(async () => {
+                  await config.signOut({ provider: "chatgpt" });
+                  return {};
+                }, t("desktop.keys.plan.disconnected"), true)}>{t("desktop.keys.plan.logout")}</Button>}
+                {usingPlan && <Button small disabled={busy} onClick={() => void act(() =>
+                  config.setProvider({ provider: "openai", keepDefault: true, auth: { method: "api_key" } }),
+                  t("desktop.keys.plan.changed"), true)}>{t("desktop.keys.plan.key")}</Button>}
+              </div>
+            </section>
+          )}
+          {usingPlan && workspace && <p className="muted">{t("desktop.keys.plan.global")}</p>}
+          {!usingPlan && <>
           <MenuModels workspace={workspace} provider="openai" desc={desc} busy={busy} act={act} />
           {keyed && (
             <label className="field single">
@@ -880,6 +926,7 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
               {t("desktop.keys.save")}
             </Button>
           </div>
+          </>}
         </section>
       )}
 

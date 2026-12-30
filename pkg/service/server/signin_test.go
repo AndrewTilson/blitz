@@ -139,7 +139,8 @@ func TestGetSignIn(t *testing.T) {
 	t.Run("all providers global scope", func(t *testing.T) {
 		res, err := cc.GetSignIn(context.Background(), connect.NewRequest(&pb.GetSignInRequest{}))
 		require.NoError(t, err)
-		require.Len(t, res.Msg.Statuses, len(signin.Providers))
+		require.Len(t, res.Msg.Statuses, len(signin.Providers)+1)
+		assert.Equal(t, "chatgpt", res.Msg.Statuses[len(signin.Providers)].Provider)
 		assert.Equal(t, signin.Google, res.Msg.Statuses[0].Provider)
 		assert.True(t, res.Msg.Statuses[0].ToolFound)
 	})

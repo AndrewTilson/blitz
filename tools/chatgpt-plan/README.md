@@ -1,5 +1,9 @@
 # Blitz Plan for Windows
 
+**Legacy companion.** The Windows app built from this branch includes ChatGPT sign-in
+in Settings → AI Providers → Providers & keys → OpenAI. Stop this helper before using
+native sign-in. Both versions use the same Windows-protected registration.
+
 Connect the Blitz 1.10 desktop app to an eligible ChatGPT plan using
 [OpenAI's open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source).
 This is a separate Windows companion. The standard Blitz binaries stay in place.

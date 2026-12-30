@@ -10,6 +10,7 @@
 
 /** The sign-in for an auth method and provider ("" for none: an API key). */
 export function signInProvider(method: string, provider: string): string {
+  if (method === "chatgpt" && provider === "openai") return "chatgpt";
   if (method === "adc" || provider === "vertex-anthropic" || (method === "oauth" && provider === "gemini")) return "google";
   if (method === "oauth" && provider === "anthropic") return "anthropic";
   if (provider === "bedrock") return "aws";
