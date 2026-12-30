@@ -4,11 +4,13 @@
 package runtime
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/openai/openai-go/v3/option"
 	"github.com/retail-cortex/blitz/pkg/chatgpt"
@@ -102,10 +104,45 @@ func planRequest(req *http.Request, next option.MiddlewareNext) (*http.Response,
 	if err != nil || res.StatusCode != 200 {
 		return res, err
 	}
-	if !streamRequested(raw) {
-		if err = foldStream(res); err != nil {
-			return nil, err
-		}
+	if err = normalizePlanResponse(res, streamRequested(raw)); err != nil {
+		res.Body.Close()
+		return nil, err
 	}
 	return res, nil
+}
+
+// A plan request always asks for SSE, even for non-streaming callers such
+// as invoke_agent. Some replies omit Content-Type. Inspect only a bounded
+// prefix, leaving the complete body available to the stream reader.
+func normalizePlanResponse(res *http.Response, stream bool) error {
+	if res.Body == nil {
+		return errors.New("ChatGPT returned no response body")
+	}
+	if res.Header == nil {
+		res.Header = make(http.Header)
+	}
+	if strings.TrimSpace(res.Header.Get("Content-Type")) == "" {
+		reader := bufio.NewReader(res.Body)
+		res.Body = struct {
+			io.Reader
+			io.Closer
+		}{reader, res.Body}
+		prefix, err := reader.Peek(6)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		start := strings.TrimSpace(string(prefix))
+		switch {
+		case strings.HasPrefix(start, "{"):
+			res.Header.Set("Content-Type", "application/json")
+		case strings.HasPrefix(start, ":"), strings.HasPrefix(start, "data:"), strings.HasPrefix(start, "event:"), strings.HasPrefix(start, "id:"):
+			res.Header.Set("Content-Type", "text/event-stream")
+		default:
+			return errors.New("ChatGPT returned an unrecognized response format")
+		}
+	}
+	if !stream {
+		return foldStream(res)
+	}
+	return nil
 }
