@@ -282,6 +282,20 @@ def configured(account):
     return True
 
 
+def choose_default(catalog):
+    print("\nChoose the default model for new Blitz chats.")
+    print("You can switch to other available models in Blitz using the model menu or /model.\n")
+    for i, model in enumerate(catalog, 1):
+        print(i, model.get("display_name", model["slug"]))
+    while True:
+        choice = input(f"Enter the default model number (1-{len(catalog)}) and press Enter: ").strip()
+        if choice in {str(i) for i in range(1, len(catalog) + 1)}:
+            selected = catalog[int(choice) - 1]
+            print("Selected default:", selected.get("display_name", selected["slug"]))
+            return selected["slug"]
+        print("Please enter a number from the list above.")
+
+
 def main():
     ROOT.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer((HOST, PORT), Gateway) as server:
@@ -313,13 +327,7 @@ def main():
             account = login(account)
         server.auth = ("Bearer " + account["key"]).encode()
         if not configured(account):
-            catalog = models()
-            for i, m in enumerate(catalog, 1):
-                print(i, m.get("display_name", m["slug"]))
-            index = int(input("Choose a model number: "))
-            if not 1 <= index <= len(catalog):
-                raise Problem("Invalid selection.")
-            configure(account["key"], catalog[index-1]["slug"])
+            configure(account["key"], choose_default(models()))
         print("Ready. Restart the Blitz service after setup and start a new chat.")
         print("Keep this window open while using the plan. Ctrl+C stops the adapter.")
         server.serve_forever()

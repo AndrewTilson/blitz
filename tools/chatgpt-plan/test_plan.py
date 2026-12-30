@@ -15,6 +15,15 @@ import plan
 
 
 class Tests(unittest.TestCase):
+    def test_default_prompt(self):
+        catalog = [dict(slug="first"), dict(slug="second", display_name="Second")]
+        with patch("builtins.input", side_effect=["", "abc", "3", " 2 "]), \
+             patch("builtins.print") as output:
+            self.assertEqual(plan.choose_default(catalog), "second")
+            self.assertIn("default model for new Blitz chats", str(output.call_args_list))
+            self.assertIn("/model", str(output.call_args_list))
+            output.assert_called_with("Selected default:", "Second")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
