@@ -414,7 +414,9 @@ var providerReadyCheckers = map[string]func(*Config) bool{
 	"anthropic": func(c *Config) bool {
 		return anyNonEmpty(c.LLM.Anthropic.APIKey, c.LLM.Anthropic.APIKeyCommand) || c.LLM.Anthropic.UsesOAuth() || c.LLM.Anthropic.UsesADC()
 	},
-	"openai": func(c *Config) bool { return anyNonEmpty(c.LLM.OpenAI.APIKey, c.LLM.OpenAI.APIKeyCommand) },
+	"openai": func(c *Config) bool {
+		return c.LLM.OpenAI.Auth == "chatgpt" || anyNonEmpty(c.LLM.OpenAI.APIKey, c.LLM.OpenAI.APIKeyCommand)
+	},
 	"bedrock": func(c *Config) bool {
 		return anyNonEmpty(c.LLM.Bedrock.Model, c.LLM.Bedrock.Region, c.LLM.Bedrock.Auth)
 	},

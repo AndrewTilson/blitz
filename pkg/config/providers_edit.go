@@ -163,8 +163,9 @@ type ProviderAuth struct {
 // authMethods are the sign-in methods each provider takes besides an API
 // key (access keys, for Bedrock): Google Cloud's Application Default
 // Credentials (Gemini, and Claude on Vertex AI) and an account sign-in,
-// OAuth (every provider here; OpenAI and Ollama have none).
+// OAuth or the ChatGPT plan.
 var authMethods = map[string][]string{
+	"openai":    {"chatgpt"},
 	"gemini":    {AuthADC, AuthOAuth},
 	"anthropic": {AuthOAuth, AuthADC},
 	"bedrock":   {AuthOAuth},

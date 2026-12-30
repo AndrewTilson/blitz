@@ -22,6 +22,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/retail-cortex/blitz/pkg/chatgpt"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/enterprise"
 	"github.com/retail-cortex/blitz/pkg/netutil"
@@ -92,7 +93,7 @@ func setUpProviders(cfg *config.Config) (out []string) {
 	if a.APIKey != "" || a.APIKeyCommand != "" || a.UsesOAuth() || a.UsesADC() {
 		out = append(out, "anthropic")
 	}
-	if cfg.LLM.OpenAI.APIKey != "" || cfg.LLM.OpenAI.APIKeyCommand != "" {
+	if cfg.LLM.OpenAI.Auth == "chatgpt" || cfg.LLM.OpenAI.APIKey != "" || cfg.LLM.OpenAI.APIKeyCommand != "" {
 		out = append(out, "openai")
 	}
 	if strings.EqualFold(cfg.LLM.Provider, "ollama") || cfg.LLM.Ollama.BaseURL != "" {
@@ -233,6 +234,9 @@ func listProvider(ctx context.Context, cfg *config.Config, provider string) ([]s
 	case "claude-acp":
 		return listClaudeACPModels(ctx, cfg.LLM.ClaudeACP)
 	case "openai", "ollama":
+		if provider == "openai" && cfg.LLM.OpenAI.Auth == "chatgpt" {
+			return chatgpt.Models(ctx)
+		}
 		key, base, opts, err := openAIKey(ctx, cfg.LLM, provider, pol)
 		if err != nil {
 			return nil, err
@@ -627,6 +631,8 @@ func MenuModels(cfg *config.Config, pms []ProviderModels, current string) []Prov
 	for i, pm := range pms {
 		chosen := chosenModels(cfg, pm.Provider)
 		switch {
+		case pm.Provider == "openai" && cfg.LLM.OpenAI.Auth == "chatgpt":
+			// The plan catalog already describes the models visible to this account.
 		case len(chosen) > 0:
 			var kept []ListedModel
 			for _, id := range chosen {
