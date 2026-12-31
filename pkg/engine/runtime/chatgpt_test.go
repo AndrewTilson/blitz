@@ -11,10 +11,67 @@ import (
 	"testing"
 
 	"github.com/openai/openai-go/v3/option"
+	"github.com/retail-cortex/blitz/pkg/chatgpt"
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genai"
 )
+
+// CFG-45d, CA-11, CA-110: a catalog entry overrides both a guessed window
+// and a known API family without changing either outside plan mode.
+func TestChatGPTModelCapabilities(t *testing.T) {
+	for _, name := range []string{"gpt-6.3-astra", "gpt-5.6-luna"} {
+		before := Info("", "openai", name)
+		info := Info("", "openai", name)
+		applyPlanInfo(&info, chatgpt.Model{MaxContextWindow: 872000})
+		require.Equal(t, before, info)
+		m := chatgpt.Model{ContextWindow: 272000, MaxContextWindow: 872000, InputModalities: []string{"text", "image"}, Reasoning: []chatgpt.ReasoningLevel{{Effort: "xhigh"}}}
+		applyPlanInfo(&info, m)
+		require.Equal(t, 272000, info.ContextWindow)
+		require.False(t, info.Guess(factContext))
+		require.True(t, info.Vision && info.Effort)
+		require.Equal(t, ThinkingAdaptive, info.Thinking)
+		room := 272000 - info.MaxOutput
+		require.Equal(t, room-room/10, info.CompactionPoint(config.DefaultTokenThreshold))
+		require.Equal(t, 50000, info.CompactionPoint(50000))
+		require.Equal(t, before, Info("", "openai", name))
+		applyPlanInfo(&info, chatgpt.Model{ContextWindow: 500000, InputModalities: []string{"text"}, Reasoning: []chatgpt.ReasoningLevel{}})
+		require.Equal(t, 500000, info.ContextWindow)
+		require.False(t, info.Vision || info.Effort)
+	}
+}
+
+func TestChatGPTToolSettings(t *testing.T) {
+	body := map[string]any{"parallel_tool_calls": true, "reasoning": map[string]any{"effort": "high"}}
+	m := chatgpt.Model{Parallel: ptr(false), Search: ptr(true), Reasoning: []chatgpt.ReasoningLevel{{Effort: "xhigh"}}}
+	planSettings(body, m, "xhigh")
+	require.NotContains(t, body, "parallel_tool_calls")
+	require.Equal(t, "xhigh", body["reasoning"].(map[string]any)["effort"])
+	require.Equal(t, []string{ptWebSearch}, planTools(m, nil))
+	planSettings(body, m, "minimal")
+	require.NotContains(t, body, "reasoning")
+	m.Search = ptr(false)
+	require.Empty(t, planTools(m, []string{ptWebSearch}))
+	m.Search = nil
+	require.Equal(t, []string{ptWebSearch}, planTools(m, []string{ptWebSearch}))
+}
+
+func TestChatGPTProviderBoundaries(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.LLM.OpenAI.Auth = "chatgpt"
+	cfg.LLM.OpenAI.APIKey = "saved"
+	cfg.Audio.Model = "openai/tts-1"
+	_, err := NewSpeaker(t.Context(), cfg)
+	require.ErrorContains(t, err, "API key mode")
+	_, err = NewEmbedder(t.Context(), cfg, "openai/text-embedding-3-small")
+	require.ErrorContains(t, err, "API key mode")
+	_, err = newOpenAIDrawer(t.Context(), cfg, "gpt-image-1")
+	require.ErrorContains(t, err, "API key mode")
+	require.Equal(t, "active", ResolveTierRef(cfg, tiers.Settings{}, "openai", "active", tiers.Mid, nil))
+	cfg.LLM.OpenAI.Auth = ""
+	require.Equal(t, "gpt-5", ResolveTierRef(cfg, tiers.Settings{}, "openai", "active", tiers.Mid, nil))
+}
 
 func TestChatGPTProviderIsolation(t *testing.T) {
 	llm := config.DefaultConfig().LLM

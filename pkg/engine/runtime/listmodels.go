@@ -161,7 +161,7 @@ func ListModels(ctx context.Context, cfg *config.Config, providers ...string) []
 				if price, ok := prices.price(id); ok {
 					m.Price = &price
 				}
-				info := Info("", p, id)
+				info := modelInfo("", p, id, cfg.LLM.OpenAI.Auth == "chatgpt")
 				m.Caps = &enterprise.Capabilities{Tools: info.Tools != ToolsNone, Images: info.Vision, Thinking: info.Thinking != ThinkingNone, Context: info.ContextWindow}
 				m.DeprecationDate, m.ReplacementModel = info.DeprecationDate, info.ReplacementModel
 				pm.Models = append(pm.Models, m)

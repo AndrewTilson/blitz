@@ -195,6 +195,7 @@ func Login(ctx context.Context, open func(string) error) error {
 		return errors.New("ChatGPT sign-in is already running")
 	}
 	defer interactive.Unlock()
+	defer clearCatalog()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	mu.Lock()
@@ -263,6 +264,7 @@ func Disconnect(ctx context.Context) error {
 		return errors.New("finish the active sign-in first")
 	}
 	defer interactive.Unlock()
+	defer clearCatalog()
 	mu.Lock()
 	defer mu.Unlock()
 	a, err := load()
@@ -321,8 +323,69 @@ func Authorize(req *http.Request) error {
 	return nil
 }
 
+// Model describes a visible plan model (CFG-45d). MaxContextWindow is an
+// optional ceiling, never permission to exceed ContextWindow.
+type Model struct {
+	Slug, Visibility string
+	ContextWindow    int              `json:"context_window"`
+	MaxContextWindow int              `json:"max_context_window"`
+	InputModalities  []string         `json:"input_modalities"`
+	Reasoning        []ReasoningLevel `json:"supported_reasoning_levels"`
+	Parallel         *bool            `json:"supports_parallel_tool_calls"`
+	Search           *bool            `json:"supports_search_tool"`
+}
+
+// ReasoningLevel is an effort that the plan accepts for one model.
+type ReasoningLevel struct{ Effort string }
+
+// Keep plan metadata separate from OpenAI API-key models with the same ID.
+// A picker refresh replaces the snapshot. Login and logout discard it.
+var catalog struct {
+	fetch sync.Mutex
+	sync.RWMutex
+	models map[string]Model
+	until  time.Time
+}
+
+func clearCatalog() {
+	catalog.fetch.Lock()
+	defer catalog.fetch.Unlock()
+	catalog.Lock()
+	defer catalog.Unlock()
+	catalog.models = nil
+	catalog.until = time.Time{}
+}
+
+// Lookup returns read-only metadata from the latest plan listing.
+func Lookup(slug string) Model {
+	catalog.RLock()
+	defer catalog.RUnlock()
+	return catalog.models[slug]
+}
+
+// Prime also covers starting a conversation before opening the picker.
+// Discovery failures leave chat usable with Blitz's normal estimates.
+func Prime(ctx context.Context) {
+	catalog.fetch.Lock()
+	defer catalog.fetch.Unlock()
+	if time.Now().Before(catalog.until) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := fetchModels(ctx); err != nil && ctx.Err() == nil {
+		catalog.until = time.Now().Add(15 * time.Second)
+	}
+}
+
 // Models lists models visible to this account in server preference order.
 func Models(ctx context.Context) ([]string, error) {
+	catalog.fetch.Lock()
+	defer catalog.fetch.Unlock()
+	return fetchModels(ctx)
+}
+
+func fetchModels(ctx context.Context) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", Base+"/models", nil)
 	if err != nil {
 		return nil, err
@@ -339,17 +402,26 @@ func Models(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("ChatGPT model list returned HTTP %d", res.StatusCode)
 	}
 	var data struct {
-		Models []struct{ Slug, Visibility string }
+		Models []Model
 	}
 	if err = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&data); err != nil {
 		return nil, err
 	}
 	var out []string
+	visible := make(map[string]Model)
 	for _, m := range data.Models {
-		if m.Visibility == "list" && m.Slug != "" {
+		if m.Visibility == "list" && strings.TrimSpace(m.Slug) != "" {
+			if _, seen := visible[m.Slug]; seen {
+				continue
+			}
+			visible[m.Slug] = m
 			out = append(out, m.Slug)
 		}
 	}
+	catalog.Lock()
+	catalog.models = visible
+	catalog.until = time.Now().Add(5 * time.Minute)
+	catalog.Unlock()
 	if len(out) == 0 {
 		return nil, errors.New("no models available for this ChatGPT account")
 	}

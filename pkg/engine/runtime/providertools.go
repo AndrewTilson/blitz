@@ -185,6 +185,10 @@ func declared(cfg *genai.GenerateContentConfig, name string) bool {
 // in the agent's tools and is never offered alongside local
 // run_shell_command (Implements: CA-81, CA-81b).
 func providerToolsToUse(ctx context.Context, o Origin, req *model.LLMRequest) []string {
+	return allowedProviderTools(ctx, o, req, providerToolsFor(o))
+}
+
+func allowedProviderTools(ctx context.Context, o Origin, req *model.LLMRequest, available []string) []string {
 	if req == nil {
 		return nil
 	}
@@ -197,7 +201,7 @@ func providerToolsToUse(ctx context.Context, o Origin, req *model.LLMRequest) []
 		planning = true
 	}
 	var use []string
-	for _, kind := range providerToolsFor(o) {
+	for _, kind := range available {
 		gate := gateTool(kind)
 		switch {
 		case pol.Disabled[kind], planning && !PlanAllows(gate):

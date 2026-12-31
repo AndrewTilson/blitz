@@ -71,6 +71,9 @@ func NewSpeaker(ctx context.Context, cfg *config.Config) (tools.Speaker, error) 
 		}
 		return &geminiSpeaker{models: client.Models, model: name, host: host}, nil
 	case "openai":
+		if provider == "openai" && cfg.LLM.OpenAI.Auth == "chatgpt" {
+			return nil, errors.New("OpenAI speech synthesis requires API key mode, which is billed separately from ChatGPT")
+		}
 		key, base, opts, err := openAIKey(ctx, cfg.LLM, provider, pol)
 		if err != nil {
 			return nil, err

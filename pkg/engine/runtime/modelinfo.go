@@ -301,6 +301,10 @@ func setCatalog(m enterprise.Model) {
 // the organization's catalog (for its models), and the settings' price,
 // each later one winning.
 func Info(api, provider, model string) ModelInfo {
+	return modelInfo(api, provider, model, false)
+}
+
+func modelInfo(api, provider, model string, plan bool) ModelInfo {
 	name := canonicalModel(model)
 	if api == "" {
 		api, _ = wireAPIFor(provider, name)
@@ -334,6 +338,9 @@ func Info(api, provider, model string) ModelInfo {
 			m.Vision = *listed.Vision
 			m.Guesses = without(m.Guesses, factVision)
 		}
+	}
+	if plan && provider == "openai" {
+		applyPlanInfo(&m, planModel(name))
 	}
 	applyLearned(&m, store.Facts(provider, name, time.Now()))
 	if hasCat { // what the organization says wins over what was learned (CA-14)

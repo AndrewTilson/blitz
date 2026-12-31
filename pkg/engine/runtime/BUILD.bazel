@@ -252,6 +252,7 @@ go_test(
     deps = [
         "//pkg/acp",
         "//pkg/api",
+        "//pkg/chatgpt",
         "//pkg/config",
         "//pkg/config/configtest",
         "//pkg/engine/agents",
