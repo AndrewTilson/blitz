@@ -162,6 +162,17 @@ func requestBodyFor(body []byte, drop []string, stream bool) []byte {
 // adapter itself reads replies whole. An answer that isn't a stream is
 // left as it is.
 func foldStream(res *http.Response) error {
+	return foldStreamWithItems(res, nil)
+}
+
+// Stateless providers can supply a merger when the final response omits
+// individual items already delivered in the stream.
+type streamItems interface {
+	add([]byte)
+	merge(json.RawMessage) json.RawMessage
+}
+
+func foldStreamWithItems(res *http.Response, items streamItems) error {
 	if res.Body == nil || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
 		return nil
 	}
@@ -178,8 +189,15 @@ func foldStream(res *http.Response) error {
 		}
 		if json.Unmarshal(data.Bytes(), &e) == nil {
 			switch e.Type {
+			case "response.output_item.done":
+				if items != nil {
+					items.add(data.Bytes())
+				}
 			case "response.completed", "response.incomplete", "response.failed":
 				final = e.Response
+				if items != nil && e.Type == "response.completed" {
+					final = items.merge(final)
+				}
 			case "error":
 				final, _ = json.Marshal(map[string]any{"status": "failed", "output": []any{}, "error": map[string]string{"message": e.Message}})
 			}

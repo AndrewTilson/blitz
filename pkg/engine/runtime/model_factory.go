@@ -28,6 +28,7 @@ import (
 	"cloud.google.com/go/auth/credentials"
 	"cloud.google.com/go/auth/httptransport"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/retail-cortex/blitz/pkg/chatgpt"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"google.golang.org/adk/v2/model"
@@ -148,6 +149,9 @@ func openAICompatEndpoint(c config.OpenAIConfig, provider string) (apiKey, baseU
 // current key. Ollama's own base_url wins over [llm.openai]'s.
 func openAIKey(ctx context.Context, llm config.LLMConfig, provider string, pol retryPolicy) (string, string, []option.RequestOption, error) {
 	c := llm.OpenAI
+	if provider == "openai" && c.Auth == "chatgpt" {
+		return planOptions(pol)
+	}
 	if provider == "ollama" && llm.Ollama.BaseURL != "" {
 		c.BaseURL = llm.Ollama.BaseURL
 	}
@@ -222,7 +226,11 @@ func newProviderModel(ctx context.Context, cfg *config.Config, provider, modelNa
 	// model turns out to allow (outputcap.go).
 	capped := &outputCapModel{inner: &streamingModel{inner: m}, provider: cmp.Or(provider, providerOf(m))}
 	_, vertexAI := m.(onVertexAI)
-	return &settingsModel{inner: capped, provider: providerOf(m), configured: provider, vertexAI: vertexAI}, nil
+	plan := cfg.LLM.OpenAI.Auth == "chatgpt" && (provider == "openai" || provider == "" && providerOf(m) == "openai")
+	if plan {
+		chatgpt.Prime(ctx)
+	}
+	return &settingsModel{inner: capped, provider: providerOf(m), configured: provider, vertexAI: vertexAI, plan: plan}, nil
 }
 
 // onVertexAI is a Gemini model [llm.gemini] reaches through Vertex AI
@@ -328,6 +336,9 @@ func buildProviderModel(ctx context.Context, cfg *config.Config, provider, model
 				modelName = cfg.LLM.Anthropic.Model
 			}
 			return newAnthropicModel(ctx, cfg.LLM.Anthropic, modelName, pol.anthropicOptions()...)
+		}
+		if cfg.LLM.OpenAI.Auth == "chatgpt" {
+			return buildProviderModel(ctx, cfg, "openai", modelName)
 		}
 		if cfg.LLM.OpenAI.APIKey != "" || cfg.LLM.OpenAI.BaseURL != "" {
 			apiKey := cfg.LLM.OpenAI.APIKey

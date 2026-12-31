@@ -144,7 +144,7 @@ func TestSetAuth(t *testing.T) {
 		{name: "Claude with a named profile", provider: "anthropic", auth: ProviderAuth{Method: AuthOAuth, Profile: "work"}, want: ProviderInfo{Auth: AuthOAuth, Profile: "work", ProjectID: "claude-p", Location: "us-east5"}},
 		{name: "no such method for Gemini", provider: "gemini", auth: ProviderAuth{Method: "password"}, err: "gemini signs in with api_key or adc or oauth"},
 		{name: "no such method for Claude", provider: "anthropic", auth: ProviderAuth{Method: "password"}, err: "anthropic signs in with api_key or oauth or adc"},
-		{name: "OpenAI takes a key only", provider: "openai", auth: ProviderAuth{Method: AuthOAuth}, err: "API key only"},
+		{name: "OpenAI uses a dedicated plan method", provider: "openai", auth: ProviderAuth{Method: AuthOAuth}, err: "api_key or chatgpt"},
 		{name: "a path isn't a profile", provider: "anthropic", auth: ProviderAuth{Method: AuthOAuth, Profile: "../x"}, err: "isn't a profile name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,7 +203,7 @@ func TestSetAuthClouds(t *testing.T) {
 	_, err = SetAuth("", ws, "ollama", ProviderAuth{Method: AuthOAuth})
 	assert.ErrorContains(t, err, "unknown provider")
 	assert.Equal(t, []string{AuthADC, AuthOAuth}, AuthMethods("gemini"))
-	assert.Empty(t, AuthMethods("openai"))
+	assert.Equal(t, []string{"chatgpt"}, AuthMethods("openai"))
 
 	// SetValue and SetProvider take them too (CFG-45a; N26 api-client-config#10).
 	for _, tc := range []struct {
@@ -244,6 +244,34 @@ func TestSetProviderWithAuth(t *testing.T) {
 	assert.Equal(t, "gemini-3.8-flash", info.Models["gemini"], "a refused change was written")
 	_, err = store.Get("global/llm.gemini.api_key")
 	assert.ErrorIs(t, err, secrets.ErrNotFound, "a refused change stored its key")
+}
+
+func TestChatGPTAuthSwitch(t *testing.T) {
+	_, store := keysEnv(t)
+	_, err := SetAPIKey("", "", "openai", "sk-old")
+	require.NoError(t, err)
+	choice := ProviderChoice{Provider: "openai", Model: "plan-model", Auth: &ProviderAuth{Method: "chatgpt"}}
+	_, err = SetProvider("", "", choice)
+	require.NoError(t, err)
+	cfg, err := Load("")
+	require.NoError(t, err)
+	assert.Equal(t, "chatgpt", cfg.LLM.OpenAI.Auth)
+	assert.Equal(t, "openai", cfg.LLM.Provider)
+	assert.Equal(t, "plan-model", cfg.ModelName())
+
+	choice.Key = "sk-rejected"
+	_, err = SetProvider("", "", choice)
+	assert.ErrorContains(t, err, "an API key is for signing in with api_key")
+	key, err := store.Get("global/llm.openai.api_key")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-old", key)
+
+	_, err = SetProvider("", "", ProviderChoice{Provider: "openai", KeepDefault: true, Auth: &ProviderAuth{Method: AuthAPIKey}})
+	require.NoError(t, err)
+	cfg, err = Load("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.LLM.OpenAI.Auth)
+	assert.Equal(t, "sk-old", cfg.LLM.OpenAI.APIKey)
 }
 
 func TestWriteSettingsFile(t *testing.T) {

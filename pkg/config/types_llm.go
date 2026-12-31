@@ -165,6 +165,8 @@ func (g GeminiConfig) UsesADC() bool { return g.Auth == AuthADC || g.Auth == Aut
 
 // OpenAIConfig holds settings for OpenAI, OpenRouter, or Ollama.
 type OpenAIConfig struct {
+	// Auth selects the ChatGPT plan when set to chatgpt.
+	Auth string `toml:"auth"`
 	// APIKey is the OpenAI or OpenRouter API key (default: OPENAI_API_KEY;
 	// Ollama needs none). Keep it in the keychain: set it in the form or with
 	// blitz config set-key.

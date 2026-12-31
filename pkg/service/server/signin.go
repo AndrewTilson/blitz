@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"connectrpc.com/connect"
+	"github.com/retail-cortex/blitz/pkg/chatgpt"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/signin"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
@@ -26,6 +27,11 @@ func (h configService) signInConfig(workspace string) (*config.Config, error) {
 	return config.LoadWorkspace(h.s.configDir, dir)
 }
 
+func planStatus() *pb.SignInStatus {
+	email, connected := chatgpt.Status()
+	return &pb.SignInStatus{Provider: "chatgpt", ToolFound: true, SignedIn: connected, Detail: email}
+}
+
 func statusMsg(s signin.Status) *pb.SignInStatus {
 	return &pb.SignInStatus{Provider: s.Provider, Tool: s.Tool, ToolFound: s.ToolFound, Install: s.Install, SignedIn: s.SignedIn, Detail: s.Detail}
 }
@@ -34,6 +40,9 @@ func (h configService) GetSignIn(ctx context.Context, r req[pb.GetSignInRequest]
 	cfg, err := h.signInConfig(r.Msg.Workspace)
 	if err != nil {
 		return nil, invalid(err)
+	}
+	if r.Msg.Provider == "chatgpt" {
+		return ok(&pb.GetSignInResponse{Statuses: []*pb.SignInStatus{planStatus()}})
 	}
 	names := signin.Providers
 	if r.Msg.Provider != "" {
@@ -53,6 +62,9 @@ func (h configService) GetSignIn(ctx context.Context, r req[pb.GetSignInRequest]
 	if err := errors.Join(errs...); err != nil {
 		return nil, signInError(err)
 	}
+	if r.Msg.Provider == "" {
+		statuses = append(statuses, planStatus())
+	}
 	return ok(&pb.GetSignInResponse{Statuses: statuses})
 }
 
@@ -60,6 +72,37 @@ func (h configService) SignIn(ctx context.Context, r req[pb.SignInRequest], stre
 	cfg, err := h.signInConfig(r.Msg.Workspace)
 	if err != nil {
 		return invalid(err)
+	}
+	if r.Msg.Provider == "chatgpt" {
+		if _, connected := chatgpt.Status(); !connected || r.Msg.Profile != "existing" {
+			if err := chatgpt.Login(ctx, func(address string) error { return stream.Send(&pb.SignInResponse{Url: address}) }); err != nil {
+				return signInError(err)
+			}
+		}
+		h.s.credentialsChanged(ctx)
+		models, err := chatgpt.Models(ctx)
+		if err != nil {
+			return signInError(err)
+		}
+		// CFG-45d: never change the default without a visible plan model.
+		if len(models) == 0 {
+			return signInError(errors.New("no models available for this ChatGPT account"))
+		}
+		selected := models[0]
+		if cfg.LLM.API.BaseURL == "http://127.0.0.1:18761/v1" {
+			for _, id := range models {
+				if id == cfg.LLM.API.Model {
+					selected = id
+					break
+				}
+			}
+		}
+		path, err := config.SetProvider(h.s.configDir, "", config.ProviderChoice{Provider: "openai", Model: selected, Auth: &config.ProviderAuth{Method: "chatgpt"}})
+		if err != nil {
+			return invalid(err)
+		}
+		h.changed(ctx, "", path)
+		return stream.Send(&pb.SignInResponse{Done: true, Status: planStatus()})
 	}
 	err = h.s.signins.SignIn(ctx, r.Msg.Provider, r.Msg.Profile, func(e signin.Event) {
 		_ = stream.Send(&pb.SignInResponse{Line: e.Line, Url: e.URL, Code: e.Code})
@@ -79,6 +122,13 @@ func (h configService) SignOut(ctx context.Context, r req[pb.SignOutRequest]) (*
 	cfg, err := h.signInConfig(r.Msg.Workspace)
 	if err != nil {
 		return nil, invalid(err)
+	}
+	if r.Msg.Provider == "chatgpt" {
+		if err := chatgpt.Disconnect(ctx); err != nil {
+			return nil, signInError(err)
+		}
+		h.s.credentialsChanged(ctx)
+		return ok(&pb.SignOutResponse{Status: planStatus()})
 	}
 	if err := h.s.signins.SignOut(ctx, r.Msg.Provider, r.Msg.Profile); err != nil {
 		return nil, signInError(err)

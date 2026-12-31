@@ -99,6 +99,7 @@ go_library(
         "//pkg/activity",
         "//pkg/api",
         "//pkg/atomicfile",
+        "//pkg/chatgpt",
         "//pkg/config",
         "//pkg/docx",
         "//pkg/engine",

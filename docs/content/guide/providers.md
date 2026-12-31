@@ -14,7 +14,7 @@ A provider is where Blitz's models come from, and setting one up is the first th
 | Claude (ACP) | `claude-acp` | Local Claude CLI over ACP | Claude models via your existing CLI sign-in |
 | Anthropic | `anthropic` | API key or an Anthropic account | Claude |
 | Claude on Vertex AI | `vertex-anthropic` | Google Cloud (ADC) | Claude, in your Google Cloud project |
-| OpenAI and compatible APIs | `openai` | API key | OpenAI's, or any OpenAI-compatible API's (OpenRouter, vLLM, …) |
+| OpenAI and compatible APIs | `openai` | ChatGPT plan or API key | Eligible ChatGPT models, OpenAI's API, or a compatible API with its own key |
 | Ollama | `ollama` | nothing | Models running on your machine |
 | Amazon Bedrock | `bedrock` | AWS credentials or AWS IAM Identity Center | Claude, in your AWS account |
 | Azure | `azure` | API key or Entra ID | OpenAI's models, and Claude through Microsoft Foundry |
@@ -101,7 +101,7 @@ api_key_ttl     = "15m"   # default 5m
 
 ## Signing in without a key
 
-Gemini, Claude, Amazon Bedrock and Azure can use an account instead of an API key. A key keeps working; an account is another way. OpenAI has no account sign-in for other apps: it takes an API key.
+Gemini, Claude, Amazon Bedrock, Azure and OpenAI can use an account. For ChatGPT, use the OpenAI tab in the desktop app as described below.
 
 The sign-in belongs to the machine the Blitz service runs on, and Blitz can run it for you there: **Sign in** in **Settings › Providers & keys**, or on the command line:
 
@@ -181,6 +181,38 @@ location   = "global"        # or GOOGLE_CLOUD_LOCATION, us-east5, europe-west1,
 On Vertex AI, Claude has no server-side refusal fallback, so Blitz retries a refused request itself on the fallback: the model `fallbacks` names, or `claude-opus-4-8` for `"default"`. A conversation that fell back stays on the fallback; `fallbacks = "off"` turns it off.
 
 ## OpenAI and compatible APIs
+
+### ChatGPT subscription
+
+Open **Settings → AI Providers → Providers & keys → OpenAI** in the desktop app.
+Choose **Continue with ChatGPT** and review the permissions in your browser. If you already
+authorized Blitz Plan on this PC, stop the old companion first and select **Use existing
+ChatGPT sign-in**. The native service handles model requests and refreshes the session.
+The companion and its local gateway are no longer required.
+
+Signing in sets the global provider to OpenAI with `[llm.openai] auth = "chatgpt"`.
+Blitz keeps a previous companion model if available, otherwise it selects the first model
+in the account's catalog. Use the model menu to choose any visible plan model. A workspace
+or existing conversation can still have its own selection. The plan sends requests directly to
+OpenAI's Responses API and ignores the API key and custom base URL for these requests.
+
+The model menu and automatic compaction use the account catalog's default context
+window when available. A larger advertised maximum does not enable extended context.
+An explicit compaction threshold still applies. The catalog also tells Blitz which
+models support image input, reasoning efforts, parallel calls and web search.
+Blitz's tool permissions still apply. Without explicit tier overrides, delegated
+tasks stay on the selected plan model. OpenAI's separate image generation, speech
+and embedding endpoints require API key mode.
+
+The dollar budget display may lack prices for subscription models. Your ChatGPT usage
+limits still apply. See [OpenAI's plan limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+
+Windows protects the session with DPAPI in `%LOCALAPPDATA%\BlitzPlan\session.bin`.
+Sign out to revoke the refresh token. Select **Use an API key instead** to explicitly switch
+back to separate API billing. The native build and the companion share a registration.
+Avoid running both at once.
+
+### API key
 
 OpenAI's models with an API key from the [OpenAI platform](https://platform.openai.com/api-keys), `blitz config set-key openai`, or `OPENAI_API_KEY`. `base_url` points Blitz at any OpenAI-compatible API instead, such as OpenRouter or a vLLM server:
 

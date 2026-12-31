@@ -38,6 +38,7 @@ func withSettingsLookup(ctx context.Context, f settingsLookup) context.Context {
 // fails the request on a seed, and current Anthropic models reject sampling
 // parameters.
 type settingsModel struct {
+	plan     bool
 	inner    model.LLM
 	provider string
 	// configured is the provider as configured (bedrock, vertex, …),
@@ -51,7 +52,7 @@ type settingsModel struct {
 
 // info is the model's record now (spec_056 CA-10).
 func (m *settingsModel) info() ModelInfo {
-	return Info(m.provider, cmp.Or(m.configured, m.provider), m.inner.Name())
+	return modelInfo(m.provider, cmp.Or(m.configured, m.provider), m.inner.Name(), m.plan)
 }
 
 // origin is where this model's answers come from.
@@ -75,7 +76,11 @@ func (m *settingsModel) GenerateContent(ctx context.Context, req *model.LLMReque
 	back := namesBack(req)
 	req = adaptRequestWithPrune(o, req, !isPrunedRequest(ctx))
 	if m.info().Tools != ToolsNone { // a model that can't call tools gets none of its provider's either (CA-80, CA-103)
-		req = withProviderTools(req, providerToolsToUse(ctx, o, req))
+		available := providerToolsFor(o)
+		if m.plan {
+			available = planTools(planModel(o.Model), available)
+		}
+		req = withProviderTools(req, allowedProviderTools(ctx, o, req, available))
 	}
 	var sink *openAISink
 	if m.provider == "openai" && req != nil {

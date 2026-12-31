@@ -42,6 +42,9 @@ type openAIDrawer struct {
 // newOpenAIDrawer is the OpenAI image model name with cfg's OpenAI key; an
 // error without one.
 func newOpenAIDrawer(ctx context.Context, cfg *config.Config, name string) (*openAIDrawer, error) {
+	if cfg.LLM.OpenAI.Auth == "chatgpt" {
+		return nil, errors.New("OpenAI image generation requires API key mode, which is billed separately from ChatGPT")
+	}
 	if cfg.LLM.OpenAI.APIKey == "" && cfg.LLM.OpenAI.APIKeyCommand == "" {
 		return nil, errors.New("OpenAI's image models need an OpenAI API key: set one in Settings › Providers")
 	}

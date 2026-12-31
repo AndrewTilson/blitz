@@ -578,7 +578,7 @@ func providerReadyForTransform(cfg *config.Config, provider string) bool {
 		a := cfg.LLM.Anthropic
 		return a.APIKey != "" || a.APIKeyCommand != "" || a.UsesOAuth() || a.UsesADC()
 	case "openai":
-		return cfg.LLM.OpenAI.APIKey != "" || cfg.LLM.OpenAI.APIKeyCommand != ""
+		return cfg.LLM.OpenAI.Auth == "chatgpt" || cfg.LLM.OpenAI.APIKey != "" || cfg.LLM.OpenAI.APIKeyCommand != ""
 	case "bedrock":
 		return cfg.LLM.Bedrock.Model != ""
 	case "azure":
