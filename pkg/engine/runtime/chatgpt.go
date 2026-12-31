@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/openai/openai-go/v3/option"
@@ -80,6 +81,10 @@ func planBody(raw []byte) ([]byte, error) {
 }
 
 func planRequest(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+	return sendPlanRequest(req, next, chatgpt.Authorize)
+}
+
+func sendPlanRequest(req *http.Request, next option.MiddlewareNext, authorize func(*http.Request) error) (*http.Response, error) {
 	raw, err := requestBody(req)
 	if err != nil {
 		return nil, err
@@ -96,7 +101,7 @@ func planRequest(req *http.Request, next option.MiddlewareNext) (*http.Response,
 	r.Header.Del("OpenAI-Organization")
 	r.Header.Del("OpenAI-Project")
 	r.Header.Set("Accept", "text/event-stream")
-	if err = chatgpt.Authorize(r); err != nil {
+	if err = authorize(r); err != nil {
 		return nil, err
 	}
 	res, err := next(r)
@@ -121,7 +126,13 @@ func normalizePlanResponse(res *http.Response, stream bool) error {
 	if res.Header == nil {
 		res.Header = make(http.Header)
 	}
-	if strings.TrimSpace(res.Header.Get("Content-Type")) == "" {
+	media, _, _ := strings.Cut(res.Header.Get("Content-Type"), ";")
+	switch strings.ToLower(strings.TrimSpace(media)) {
+	case "text/event-stream":
+		res.Header.Set("Content-Type", "text/event-stream")
+	case "application/json":
+		res.Header.Set("Content-Type", "application/json")
+	case "", "application/octet-stream", "text/plain":
 		reader := bufio.NewReader(res.Body)
 		res.Body = struct {
 			io.Reader
@@ -140,9 +151,111 @@ func normalizePlanResponse(res *http.Response, stream bool) error {
 		default:
 			return errors.New("ChatGPT returned an unrecognized response format")
 		}
+	default:
+		return errors.New("ChatGPT returned an unexpected content type")
 	}
-	if !stream {
-		return foldStream(res)
+	if isEventStream(res) {
+		if stream {
+			return nil
+		}
+		if err := foldStreamWithItems(res, planItems{}); err != nil {
+			return err
+		}
+	}
+	if err := fixResponse(res); err != nil {
+		return err
+	}
+	if stream {
+		return asEventStream(res)
 	}
 	return nil
+}
+
+// With store=false a final response may omit some or all completed items.
+// Keep only finished items. Deltas alone must never authorize a tool call.
+type planItems map[int]json.RawMessage
+
+func (items planItems) add(data []byte) {
+	var event struct {
+		Index *int            `json:"output_index"`
+		Item  json.RawMessage `json:"item"`
+	}
+	if json.Unmarshal(data, &event) != nil || len(event.Item) == 0 || event.Item[0] != '{' {
+		return
+	}
+	index := len(items)
+	if event.Index == nil {
+		for items[index] != nil {
+			index++
+		}
+	} else {
+		index = *event.Index
+	}
+	if index >= 0 {
+		items[index] = event.Item
+	}
+}
+
+func planItemKey(raw json.RawMessage) string {
+	var item struct {
+		ID     string
+		CallID string `json:"call_id"`
+	}
+	_ = json.Unmarshal(raw, &item)
+	if item.CallID != "" {
+		return "call:" + item.CallID
+	}
+	if item.ID != "" {
+		return "id:" + item.ID
+	}
+	return string(raw)
+}
+
+func (items planItems) merge(final json.RawMessage) json.RawMessage {
+	if len(items) == 0 {
+		return final
+	}
+	var response map[string]json.RawMessage
+	if json.Unmarshal(final, &response) != nil || response == nil {
+		return final
+	}
+	var output []json.RawMessage
+	if raw := response["output"]; raw != nil && json.Unmarshal(raw, &output) != nil {
+		return final
+	}
+
+	// Match by stable identity, since a partial final list can have gaps.
+	// Fill remaining slots in envelope order, never allocating by a remote index.
+	indexes := make([]int, 0, len(items))
+	for index := range items {
+		indexes = append(indexes, index)
+	}
+	slices.Sort(indexes)
+	seen := make(map[string]bool)
+	unique := indexes[:0]
+	for _, index := range indexes {
+		item := items[index]
+		key := planItemKey(item)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		unique = append(unique, index)
+	}
+	remaining := output[:0]
+	for _, item := range output {
+		if !seen[planItemKey(item)] {
+			remaining = append(remaining, item)
+		}
+	}
+	result := make([]json.RawMessage, 0, len(unique)+len(remaining))
+	for _, index := range unique {
+		n := min(index-len(result), len(remaining))
+		result = append(result, remaining[:n]...)
+		remaining = remaining[n:]
+		result = append(result, items[index])
+	}
+	response["output"], _ = json.Marshal(append(result, remaining...))
+	b, _ := json.Marshal(response)
+	return b
 }

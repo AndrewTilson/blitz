@@ -94,6 +94,7 @@ func TestSettingsUnreachable(t *testing.T) {
 // to, is the call's error.
 func TestSignInThroughTheService(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	t.Setenv("SHELL", filepath.Join(t.TempDir(), "no-shell")) // only PATH: not the developer's own tools
 	adc := filepath.Join(t.TempDir(), "adc.json")
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", adc)
@@ -115,7 +116,12 @@ esac
 
 	all, err := c.SignIns(ctx, "", "", "")
 	require.NoError(t, err)
-	require.Len(t, all, 4, "google, anthropic, aws, azure")
+	require.Len(t, all, 5, "google, anthropic, aws, azure, chatgpt")
+	plan, err := c.SignIns(ctx, "", "chatgpt", "")
+	require.NoError(t, err)
+	require.Len(t, plan, 1)
+	assert.Equal(t, "chatgpt", plan[0].Provider)
+	assert.Equal(t, all[4], plan[0])
 	google := all[0]
 	assert.Equal(t, "google", google.Provider)
 	assert.True(t, google.ToolFound)
