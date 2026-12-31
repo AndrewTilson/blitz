@@ -195,6 +195,15 @@ Blitz keeps a previous companion model if available, otherwise it selects the fi
 in the account's catalog. Use the model menu to choose any visible plan model. A workspace
 or existing conversation can still have its own selection. The plan sends requests directly to
 OpenAI's Responses API and ignores the API key and custom base URL for these requests.
+
+The model menu and automatic compaction use the account catalog's default context
+window when available. A larger advertised maximum does not enable extended context.
+An explicit compaction threshold still applies. The catalog also tells Blitz which
+models support image input, reasoning efforts, parallel calls and web search.
+Blitz's tool permissions still apply. Without explicit tier overrides, delegated
+tasks stay on the selected plan model. OpenAI's separate image generation, speech
+and embedding endpoints require API key mode.
+
 The dollar budget display may lack prices for subscription models. Your ChatGPT usage
 limits still apply. See [OpenAI's plan limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
 

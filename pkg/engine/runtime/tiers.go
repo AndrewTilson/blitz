@@ -198,6 +198,11 @@ func ResolveTierRef(cfg *config.Config, s tiers.Settings, provider, activeModel,
 			return ref
 		}
 	}
+	// The API-key tier defaults may be absent from a ChatGPT subscription.
+	// Keep the selected plan model unless the user explicitly chose a tier.
+	if cfg != nil && baseProv == "openai" && cfg.LLM.OpenAI.Auth == "chatgpt" {
+		return activeModel
+	}
 	// 3. Same-provider default tier table.
 	if ref := defaultTierRefFor(baseProv, tier); allowed(ref) {
 		return ref

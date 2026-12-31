@@ -94,6 +94,9 @@ func NewEmbedder(ctx context.Context, cfg *config.Config, ref string) (*Embedder
 		}
 		return geminiEmbedder(full, name, client.Models), nil
 	case "openai", "ollama":
+		if provider == "openai" && cfg.LLM.OpenAI.Auth == "chatgpt" {
+			return nil, errors.New("OpenAI embeddings requires API key mode, which is billed separately from ChatGPT")
+		}
 		key, base, opts, err := openAIKey(ctx, cfg.LLM, provider, pol)
 		if err != nil {
 			return nil, err

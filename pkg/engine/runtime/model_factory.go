@@ -28,6 +28,7 @@ import (
 	"cloud.google.com/go/auth/credentials"
 	"cloud.google.com/go/auth/httptransport"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/retail-cortex/blitz/pkg/chatgpt"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"google.golang.org/adk/v2/model"
@@ -225,7 +226,11 @@ func newProviderModel(ctx context.Context, cfg *config.Config, provider, modelNa
 	// model turns out to allow (outputcap.go).
 	capped := &outputCapModel{inner: &streamingModel{inner: m}, provider: cmp.Or(provider, providerOf(m))}
 	_, vertexAI := m.(onVertexAI)
-	return &settingsModel{inner: capped, provider: providerOf(m), configured: provider, vertexAI: vertexAI}, nil
+	plan := cfg.LLM.OpenAI.Auth == "chatgpt" && (provider == "openai" || provider == "" && providerOf(m) == "openai")
+	if plan {
+		chatgpt.Prime(ctx)
+	}
+	return &settingsModel{inner: capped, provider: providerOf(m), configured: provider, vertexAI: vertexAI, plan: plan}, nil
 }
 
 // onVertexAI is a Gemini model [llm.gemini] reaches through Vertex AI

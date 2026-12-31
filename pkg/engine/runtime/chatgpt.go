@@ -17,6 +17,76 @@ import (
 	"github.com/retail-cortex/blitz/pkg/chatgpt"
 )
 
+func planModel(name string) chatgpt.Model {
+	return chatgpt.Lookup(canonicalModel(name))
+}
+
+// CFG-45d, CA-11: use the account's default window, not its optional
+// ceiling. Keep the built-in guesses where discovery has no answer.
+func applyPlanInfo(info *ModelInfo, m chatgpt.Model) {
+	if m.ContextWindow > 0 {
+		info.ContextWindow = m.ContextWindow
+		info.Guesses = without(info.Guesses, factContext)
+	}
+	if len(m.InputModalities) > 0 {
+		info.Vision = slices.Contains(m.InputModalities, "image")
+		info.Guesses = without(info.Guesses, factVision)
+	}
+	if m.Reasoning != nil {
+		info.Thinking = ThinkingNone
+		info.Effort = len(m.Reasoning) > 0
+		if info.Effort {
+			info.Thinking = ThinkingAdaptive
+			info.Sampling = false
+		}
+		info.Guesses = without(info.Guesses, factThinking)
+	}
+}
+
+func planTools(m chatgpt.Model, fallback []string) []string {
+	if m.Search == nil {
+		return fallback
+	}
+	if *m.Search {
+		return []string{ptWebSearch}
+	}
+	return nil
+}
+
+// Preserve exact efforts such as xhigh that the common adapter maps to
+// high. Leave the choice to the model if the requested level is absent.
+func planSettings(body map[string]any, m chatgpt.Model, effort string) {
+	if m.Parallel != nil && !*m.Parallel {
+		delete(body, "parallel_tool_calls")
+	}
+	if m.Reasoning == nil {
+		return
+	}
+	reasoning, _ := body["reasoning"].(map[string]any)
+	if len(m.Reasoning) == 0 {
+		delete(body, "reasoning")
+		return
+	}
+	if effort == "" {
+		effort, _ = reasoning["effort"].(string)
+	}
+	if effort == "" {
+		return
+	}
+	if slices.ContainsFunc(m.Reasoning, func(l chatgpt.ReasoningLevel) bool { return l.Effort == effort }) {
+		if reasoning == nil {
+			reasoning = map[string]any{}
+			body["reasoning"] = reasoning
+		}
+		reasoning["effort"] = effort
+	} else {
+		delete(reasoning, "effort")
+		if len(reasoning) == 0 {
+			delete(body, "reasoning")
+		}
+	}
+}
+
 func planOptions(pol retryPolicy) (string, string, []option.RequestOption, error) {
 	c := *pol.httpClient()
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -27,6 +97,10 @@ func planOptions(pol retryPolicy) (string, string, []option.RequestOption, error
 // planBody applies OpenAI's stateless plan contract. Tool execution remains
 // local and goes through Blitz's normal approval and sandbox policies.
 func planBody(raw []byte) ([]byte, error) {
+	return planBodyWithEffort(raw, "")
+}
+
+func planBodyWithEffort(raw []byte, effort string) ([]byte, error) {
 	var source map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -77,6 +151,8 @@ func planBody(raw []byte) ([]byte, error) {
 		return nil, errors.New("missing ChatGPT input")
 	}
 	body["input"] = input
+	name, _ := body["model"].(string)
+	planSettings(body, planModel(name), effort)
 	return json.Marshal(body)
 }
 
@@ -89,7 +165,7 @@ func sendPlanRequest(req *http.Request, next option.MiddlewareNext, authorize fu
 	if err != nil {
 		return nil, err
 	}
-	body, err := planBody(raw)
+	body, err := planBodyWithEffort(raw, effortFrom(req.Context()))
 	if err != nil {
 		return nil, err
 	}

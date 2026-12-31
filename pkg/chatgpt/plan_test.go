@@ -277,6 +277,42 @@ func TestCallback(t *testing.T) {
 }
 
 // CFG-45d: a failed or filtered catalog must never select a default.
+func TestPlanModelFacts(t *testing.T) {
+	clearCatalog()
+	t.Cleanup(clearCatalog)
+	planServer(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"models":[
+			{"slug":"astra","visibility":"list","context_window":272000,"max_context_window":872000,"input_modalities":["text","image"],"supported_reasoning_levels":[{"effort":"high"}],"supports_parallel_tool_calls":true,"supports_search_tool":false},
+			{"slug":"astra","visibility":"list"},
+			{"slug":"sol","visibility":"list","context_window":500000},
+			{"slug":"hidden","visibility":"hide","context_window":999999},
+			{"slug":" ","visibility":"list"}]}`)
+	})
+	if err := save(account{Access: "test", Expires: float64(time.Now().Add(time.Hour).Unix())}); err != nil {
+		t.Fatal(err)
+	}
+	Prime(t.Context())
+	Prime(t.Context())
+	m := Lookup("astra")
+	if m.ContextWindow != 272000 || m.MaxContextWindow != 872000 || len(m.InputModalities) != 2 || len(m.Reasoning) != 1 || m.Reasoning[0].Effort != "high" || m.Parallel == nil || !*m.Parallel || m.Search == nil || *m.Search {
+		t.Fatalf("incomplete metadata: %+v", m)
+	}
+	if Lookup("sol").ContextWindow != 500000 || Lookup("hidden").ContextWindow != 0 {
+		t.Fatal("model metadata leaked across entries")
+	}
+	ids, err := Models(t.Context())
+	if err != nil || strings.Join(ids, ",") != "astra,sol" {
+		t.Fatalf("unexpected models %v %v", ids, err)
+	}
+	if err := Disconnect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	Prime(t.Context())
+	if Lookup("astra").ContextWindow != 0 {
+		t.Fatal("catalog survived disconnect")
+	}
+}
+
 func TestModelCatalog(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
