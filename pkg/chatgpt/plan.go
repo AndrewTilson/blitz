@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 // Package chatgpt implements first-party Blitz support for OpenAI plan OAuth.
+// Implements CFG-45c (sign-in and credentials) and CFG-45d (model discovery).
 package chatgpt
 
 import (
@@ -141,7 +142,8 @@ func exchange(ctx context.Context, a account, v url.Values, nonce string) (accou
 	if nonce != "" {
 		keysCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
-		keys, err := keyfunc.NewDefaultCtx(keysCtx, []string{issuer + "/.well-known/jwks.json"})
+		// Apply the same no-redirect policy to signing keys as to token requests.
+		keys, err := keyfunc.NewDefaultOverrideCtx(keysCtx, []string{issuer + "/.well-known/jwks.json"}, keyfunc.Override{Client: client, NoErrorReturnFirstHTTPReq: new(bool)})
 		if err != nil {
 			return a, errors.New("could not load OpenAI verification keys")
 		}
@@ -287,8 +289,15 @@ func Status() (string, bool) {
 
 // Authorize authenticates requests only to the pinned plan endpoints.
 func Authorize(req *http.Request) error {
-	if !(req.Method == "GET" && req.URL.String() == Base+"/models" || req.Method == "POST" && req.URL.String() == Base+"/responses") || req.Host != "" && req.Host != "api.openai.com" {
-		return errors.New("unexpected ChatGPT endpoint")
+	const host = "api.openai.com"
+	u := req.URL
+	if u == nil || u.Scheme != "https" || u.Host != host || u.User != nil || u.Opaque != "" || (req.Host != "" && req.Host != host) {
+		return errors.New("unexpected ChatGPT endpoint origin")
+	}
+	// Query parameters and fragments do not select the authenticated route.
+	path := u.EscapedPath()
+	if !(req.Method == http.MethodGet && path == "/v1/models" || req.Method == http.MethodPost && path == "/v1/responses") {
+		return errors.New("unexpected ChatGPT endpoint path or method")
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -304,6 +313,9 @@ func Authorize(req *http.Request) error {
 		if err != nil {
 			return err
 		}
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
 	}
 	req.Header.Set("Authorization", "Bearer "+a.Access)
 	return nil

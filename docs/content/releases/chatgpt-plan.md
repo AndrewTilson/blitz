@@ -1,6 +1,6 @@
 ---
 title: ChatGPT plan sign-in
-draft: true
+weight: 1
 ---
 
 Eligible ChatGPT users can now connect their plan from **Settings → AI Providers →

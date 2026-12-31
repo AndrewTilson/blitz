@@ -84,6 +84,10 @@ func (h configService) SignIn(ctx context.Context, r req[pb.SignInRequest], stre
 		if err != nil {
 			return signInError(err)
 		}
+		// CFG-45d: never change the default without a visible plan model.
+		if len(models) == 0 {
+			return signInError(errors.New("no models available for this ChatGPT account"))
+		}
 		selected := models[0]
 		if cfg.LLM.API.BaseURL == "http://127.0.0.1:18761/v1" {
 			for _, id := range models {
