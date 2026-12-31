@@ -29,4 +29,5 @@ go_test(
     name = "chatgpt_test",
     srcs = ["plan_test.go"],
     embed = [":chatgpt"],
+    deps = ["@com_github_golang_jwt_jwt_v5//:jwt"],
 )
