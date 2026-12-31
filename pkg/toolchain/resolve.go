@@ -5,6 +5,8 @@ package toolchain
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -197,6 +199,12 @@ func (m *Manager) resolveTool(spec ToolSpec, pinnedVersion, toolsDir, binDir str
 	}
 	sandboxPath, sandboxVer := m.resolveSandboxBinary(toolsDir, binDir, spec, pinnedVersion)
 	sysPath, sysErr := m.lookPath(m.binaryName(spec.BinaryName))
+	if m.goos() == "windows" && isNPMServer(spec.ID) && (sysErr != nil || sysPath == "") {
+		sysPath, sysErr = m.lookPath(spec.BinaryName + ".cmd")
+		if sysErr == nil && !isExecutableFile(npmServerScript(sysPath), m.goos()) {
+			sysPath = ""
+		}
+	}
 	hasSys := sysErr == nil && sysPath != ""
 
 	if preferSandbox {
@@ -224,6 +232,14 @@ func (m *Manager) resolveSandboxBinary(toolsDir, binDir string, spec ToolSpec, p
 		}
 	}
 	binName := m.binaryName(spec.BinaryName)
+	if m.goos() == "windows" && (isNPMServer(spec.ID) || spec.BinaryName == "npm") {
+		active := readManifest(toolsDir).Tools[string(spec.ID)].ActiveVersion
+		if active != "" && ValidateVersion(active) == nil {
+			if p := findBinaryInVersionDir(filepath.Join(toolsDir, string(spec.ID), active), binName, m.goos()); p != "" {
+				return p, active
+			}
+		}
+	}
 	if candidate := filepath.Join(binDir, binName); isExecutableFile(candidate, m.goos()) {
 		return candidate, extractVersionFromLink(candidate, toolsDir, spec.ID)
 	}
@@ -343,6 +359,16 @@ func (m *Manager) probeSystemRLangServer() string {
 }
 
 func (m *Manager) probeBinaryVersion(spec ToolSpec, binPath string) string {
+	// A global Windows npm install has a package version, but the shim
+	// isn't a native executable and Pyright's server doesn't accept --version.
+	if m.goos() == "windows" && isNPMServer(spec.ID) && npmServerScript(binPath) != "" {
+		data, err := os.ReadFile(filepath.Join(npmModules(binPath), string(spec.ID), "package.json"))
+		var pkg struct{ Version string }
+		if err != nil || json.Unmarshal(data, &pkg) != nil {
+			return ""
+		}
+		return pkg.Version
+	}
 	args := []string{"--version"}
 	if spec.ID == ToolGopls {
 		args = []string{"version"}
@@ -409,6 +435,16 @@ func findInstalledVersions(toolsDir string, spec ToolSpec, goos string) []string
 }
 
 func findBinaryInVersionDir(verDir, binName, goos string) string {
+	if goos == "windows" {
+		if binName == "npm.exe" {
+			if shim := filepath.Join(verDir, "npm.cmd"); isExecutableFile(shim, goos) {
+				return shim
+			}
+		}
+		if shim := windowsServerShim(verDir, binName); shim != "" {
+			return shim
+		}
+	}
 	for _, candidate := range []string{
 		filepath.Join(verDir, "bin", binName),
 		filepath.Join(verDir, binName),
@@ -507,6 +543,59 @@ func findEnvIndex(env []string, key string, caseInsensitive bool) int {
 		}
 	}
 	return -1
+}
+
+func isNPMServer(id ToolID) bool {
+	return id == ToolPyright || id == ToolTypeScriptLS
+}
+
+// npmModules handles both a local node_modules/.bin shim and a global
+// Windows npm prefix (ENV-02).
+func npmModules(shim string) string {
+	dir := filepath.Dir(shim)
+	if filepath.Base(dir) == ".bin" {
+		return filepath.Dir(dir)
+	}
+	return filepath.Join(dir, "node_modules")
+}
+
+func npmServerScript(shim string) string {
+	switch strings.ToLower(filepath.Base(shim)) {
+	case "pyright-langserver.cmd":
+		return filepath.Join(npmModules(shim), "pyright", "langserver.index.js")
+	case "typescript-language-server.cmd":
+		return filepath.Join(npmModules(shim), "typescript-language-server", "lib", "cli.mjs")
+	}
+	return ""
+}
+
+func windowsServerShim(verDir, binName string) string {
+	shim := filepath.Join(verDir, "node_modules", ".bin", strings.TrimSuffix(binName, ".exe")+".cmd")
+	if script := npmServerScript(shim); script != "" && isExecutableFile(shim, "windows") && isExecutableFile(script, "windows") {
+		return shim
+	}
+	return ""
+}
+
+// LaunchArgs expands Windows npm language server shims to a direct Node
+// invocation before the normal guarded LSP launch (ENV-02, ENV-04).
+func LaunchArgs(dir string, cfg *config.Config, argv []string) ([]string, error) {
+	return NewManager().launchArgs(dir, cfg, argv)
+}
+
+func (m *Manager) launchArgs(dir string, cfg *config.Config, argv []string) ([]string, error) {
+	if m.goos() != "windows" || len(argv) == 0 {
+		return argv, nil
+	}
+	script := npmServerScript(argv[0])
+	if script == "" {
+		return argv, nil
+	}
+	node, _ := m.ResolvePath(string(ToolNode), dir, cfg)
+	if node == "" {
+		return nil, fmt.Errorf("node.exe required to run %s", script)
+	}
+	return append([]string{node, script}, argv[1:]...), nil
 }
 
 func binaryNameForOS(base, goos string) string {

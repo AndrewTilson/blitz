@@ -310,8 +310,9 @@ func (m *Manager) installIntoStage(
 	case ToolGopls:
 		return "", m.installGopls(ctx, spec, ver, stageDir, emit)
 	case ToolTypeScriptLS:
+		// The language server needs tsserver.js, which TypeScript 7 no longer ships.
 		return "", m.installNPMPackage(ctx, cfg, spec, ver, stageDir, toolsDir, binDir,
-			[]string{"typescript-language-server@" + ver, "typescript"}, emit)
+			[]string{"typescript-language-server@" + ver, "typescript@6"}, emit)
 	case ToolPyright:
 		return "", m.installNPMPackage(ctx, cfg, spec, ver, stageDir, toolsDir, binDir,
 			[]string{"pyright@" + ver}, emit)
@@ -375,11 +376,34 @@ func (m *Manager) installNPMPackage(
 
 	args := append([]string{"install", "--prefix", stageDir, "--no-audit", "--no-fund"}, packages...)
 	env := m.BuildEnv("", cfg, os.Environ())
+	if m.goos() == "windows" && strings.EqualFold(filepath.Ext(npmBin), ".cmd") {
+		// Use the standard Windows npm launcher to locate the CLI, without
+		// passing paths or package arguments through a command shell.
+		root := filepath.Dir(npmBin)
+		cli := filepath.Join(root, "node_modules", "npm", "bin", "npm-cli.js")
+		if !isExecutableFile(cli, m.goos()) {
+			return fmt.Errorf("npm CLI missing at %s", cli)
+		}
+		npmBin = filepath.Join(root, "node.exe")
+		if !isExecutableFile(npmBin, m.goos()) {
+			npmBin, _ = m.ResolvePath(string(ToolNode), "", cfg)
+			if npmBin == "" {
+				return fmt.Errorf("node.exe required to run %s", cli)
+			}
+		}
+		args = append([]string{cli}, args...)
+	}
 	out, err := m.runCommand(ctx, npmBin, args, env, "")
 	if err != nil {
 		return fmt.Errorf("npm install %s failed: %w (%s)", spec.ID, err, strings.TrimSpace(string(out)))
 	}
 
+	if m.goos() == "windows" {
+		if windowsServerShim(stageDir, spec.BinaryName+".exe") == "" {
+			return fmt.Errorf("npm install completed without producing %s.cmd and its entry point", spec.BinaryName)
+		}
+		return nil
+	}
 	binName := m.binaryName(spec.BinaryName)
 	npmBinPath := filepath.Join(stageDir, "node_modules", ".bin", binName)
 	if !isExecutableFile(npmBinPath, m.goos()) {
@@ -401,10 +425,18 @@ func (m *Manager) findNPM(toolsDir, binDir string, preferSandbox bool) (string, 
 	if p, err := m.lookPath(npmName); err == nil && p != "" {
 		return p, nil
 	}
+	if m.goos() == "windows" {
+		if p, err := m.lookPath("npm.cmd"); err == nil && p != "" {
+			return p, nil
+		}
+	}
 	if !preferSandbox {
 		if p, _ := m.resolveSandboxBinary(toolsDir, binDir, nodeSpec, ""); p != "" {
 			return p, nil
 		}
+	}
+	if m.goos() == "windows" {
+		return "", fmt.Errorf("neither npm.exe nor npm.cmd found")
 	}
 	return "", fmt.Errorf("%s not found", npmName)
 }
@@ -438,6 +470,11 @@ func (m *Manager) linkInstalledTool(spec ToolSpec, destDir, toolsDir, binDir str
 		return linkRLibs(destDir, filepath.Join(toolsDir, "r-libs"))
 	}
 
+	if m.goos() == "windows" && isNPMServer(spec.ID) {
+		// npm's .cmd launchers depend on their location. Resolve the active
+		// version in place from the manifest instead of symlinking the shim.
+		return nil
+	}
 	binNames := toolBinNames(spec)
 	for i, base := range binNames {
 		name := m.binaryName(base)

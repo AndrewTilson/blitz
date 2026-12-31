@@ -437,7 +437,7 @@ func TestInstallHintAndLanguageID(t *testing.T) {
 		lang, want string
 	}{
 		{"go", "go install golang.org/x/tools/gopls@latest"},
-		{"typescript", "npm install -g typescript-language-server typescript"},
+		{"typescript", "npm install -g typescript-language-server typescript@6"},
 		{"python", "npm install -g pyright"},
 		{"rust", "rustup component add rust-analyzer"},
 		{"r", `R -e 'install.packages("languageserver")'`},

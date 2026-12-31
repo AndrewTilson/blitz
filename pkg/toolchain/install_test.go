@@ -263,6 +263,111 @@ func TestInstallDirectArtifactsAllFourTools(t *testing.T) {
 	})
 }
 
+// ENV-02, ENV-04, #195: exercise Windows layouts on every test host.
+func TestWindowsNPMServers(t *testing.T) {
+	for _, tc := range []struct{ id, name, script string }{
+		{"pyright", "pyright-langserver", "pyright/langserver.index.js"},
+		{"typescript-language-server", "typescript-language-server", "typescript-language-server/lib/cli.mjs"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			cfg, tools, _ := testSandboxConfig(t, boolPtr(true), nil)
+			cfg.Toolchain.ToolsDir = filepath.Join(tools, "space & more")
+			root := filepath.Join(t.TempDir(), "Program Files", "nodejs")
+			node := filepath.Join(root, "node.exe")
+			cli := filepath.Join(root, "node_modules", "npm", "bin", "npm-cli.js")
+			makeFakeBinary(t, node)
+			makeFakeBinary(t, cli)
+			m := &Manager{OS: "windows", LookPath: func(name string) (string, error) {
+				if name == "npm.cmd" || name == "node.exe" {
+					return filepath.Join(root, name), nil
+				}
+				return "", os.ErrNotExist
+			}}
+			m.CommandRunner = func(_ context.Context, name string, args, _ []string, _ string) ([]byte, error) {
+				require.Equal(t, node, name)
+				require.GreaterOrEqual(t, len(args), 7)
+				require.Equal(t, []string{cli, "install", "--prefix"}, args[:3])
+				require.Contains(t, args[3], "space & more")
+				modules := filepath.Join(args[3], "node_modules")
+				makeFakeBinary(t, filepath.Join(modules, ".bin", tc.name+".cmd"))
+				makeFakeBinary(t, filepath.Join(modules, tc.script))
+				return nil, nil
+			}
+			ctx := context.Background()
+			for _, v := range []string{"2.0.0", "1.0.0"} {
+				state, err := m.Install(ctx, cfg, tc.id, v, nil)
+				require.NoError(t, err)
+				require.Equal(t, StatusReady, state.Status)
+				require.Equal(t, v, state.ActiveVersion)
+			}
+			for _, v := range []string{"1.0.0", "2.0.0"} {
+				p, src := m.ResolvePath(tc.id, "", cfg)
+				require.Equal(t, SourceBlitzSandbox, src)
+				modules := filepath.Join(cfg.Toolchain.ToolsDir, tc.id, v, "node_modules")
+				require.Equal(t, filepath.Join(modules, ".bin", tc.name+".cmd"), p)
+				argv, err := m.launchArgs("", cfg, []string{p, "--stdio"})
+				require.NoError(t, err)
+				require.Equal(t, []string{node, filepath.Join(modules, tc.script), "--stdio"}, argv)
+				require.NoError(t, m.Uninstall(ctx, cfg, tc.id, v))
+			}
+			_, src := m.ResolvePath(tc.id, "", cfg)
+			require.Equal(t, SourceNone, src)
+		})
+	}
+}
+
+func TestWindowsNPMDiscovery(t *testing.T) {
+	cfg, tools, bin := testSandboxConfig(t, nil, nil)
+	root := t.TempDir()
+	m := &Manager{OS: "windows", LookPath: func(name string) (string, error) {
+		if name == "npm.cmd" || name == "pyright-langserver.cmd" {
+			return filepath.Join(root, name), nil
+		}
+		return "", os.ErrNotExist
+	}}
+	ctx := context.Background()
+	_, err := m.Install(ctx, cfg, "pyright", "", nil)
+	require.ErrorContains(t, err, "npm CLI missing")
+	makeFakeBinary(t, filepath.Join(root, "node_modules", "npm", "bin", "npm-cli.js"))
+	_, err = m.Install(ctx, cfg, "pyright", "", nil)
+	require.ErrorContains(t, err, "node.exe required")
+	_, src := m.ResolvePath("pyright", "", cfg)
+	require.Equal(t, SourceNone, src)
+	makeFakeBinary(t, filepath.Join(root, "node_modules", "pyright", "langserver.index.js"))
+	p, src := m.ResolvePath("pyright", "", cfg)
+	require.Equal(t, SourceSystemPath, src)
+	spec, _ := LookupTool("pyright")
+	require.Empty(t, m.probeBinaryVersion(spec, p))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "node_modules", "pyright", "package.json"), []byte(`{"version":"1.1.390"}`), 0o600))
+	require.Equal(t, "1.1.390", m.probeBinaryVersion(spec, p))
+	_, err = m.launchArgs("", cfg, []string{p})
+	require.ErrorContains(t, err, "node.exe required")
+	sandbox := filepath.Join(tools, "node", "22.14.0")
+	makeFakeBinary(t, filepath.Join(sandbox, "bin", "node.exe"))
+	makeFakeBinary(t, filepath.Join(sandbox, "npm.cmd"))
+	makeFakeBinary(t, filepath.Join(sandbox, "node_modules", "npm", "bin", "npm-cli.js"))
+	m.CommandRunner = func(_ context.Context, name string, args, _ []string, _ string) ([]byte, error) {
+		require.Equal(t, filepath.Join(sandbox, "bin", "node.exe"), name)
+		require.Equal(t, filepath.Join(sandbox, "node_modules", "npm", "bin", "npm-cli.js"), args[0])
+		return nil, nil
+	}
+	_, err = m.Install(ctx, cfg, "pyright", "", nil)
+	require.ErrorContains(t, err, "without producing pyright-langserver.cmd")
+	for _, prefer := range []bool{true, false} {
+		npm, err := m.findNPM(tools, bin, prefer)
+		require.NoError(t, err)
+		want := root
+		if prefer {
+			want = sandbox
+		}
+		require.Equal(t, filepath.Join(want, "npm.cmd"), npm)
+	}
+	argv := []string{"other.exe", "--stdio"}
+	got, err := LaunchArgs("", cfg, argv)
+	require.NoError(t, err)
+	require.Equal(t, argv, got)
+}
+
 // TestInstallCommandBasedTools verifies gopls, typescript-language-server,
 // pyright, and r-languageserver isolated sandbox installation via fake
 // CommandRunner (Implements: ENV-02, ENV-03, ENV-04).
@@ -355,7 +460,7 @@ func TestInstallCommandBasedTools(t *testing.T) {
 
 	assert.Len(t, seenCmds, 4)
 	assert.Contains(t, seenCmds[0], "golang.org/x/tools/gopls@v0.16.2")
-	assert.Contains(t, seenCmds[1], "typescript-language-server@4.3.3 typescript")
+	assert.Contains(t, seenCmds[1], "typescript-language-server@4.3.3 typescript@6")
 	assert.Contains(t, seenCmds[2], "pyright@1.1.390")
 	assert.Contains(t, seenCmds[3], `install.packages("languageserver"`)
 }

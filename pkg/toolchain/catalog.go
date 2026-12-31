@@ -87,7 +87,7 @@ var catalogSpecs = []ToolSpec{
 		Kind:               KindLSP,
 		Language:           "typescript",
 		BinaryName:         "typescript-language-server",
-		DefaultInstallHint: "npm install -g typescript-language-server typescript",
+		DefaultInstallHint: "npm install -g typescript-language-server typescript@6",
 		Prerequisite:       "node",
 		SandboxInstallable: true,
 	},

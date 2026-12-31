@@ -227,6 +227,10 @@ func lspLauncherWithConfig(env *ExecEnv, wsDir string, getCfg func() *config.Con
 		}
 		launchArgv := slices.Clone(argv)
 		launchArgv[0] = resolved
+		launchArgv, err = toolchain.LaunchArgs(effectiveDir, cfg, launchArgv)
+		if err != nil {
+			return nil, err
+		}
 		cmd, err := env.command(ctx, launchArgv)
 		if err != nil {
 			return nil, err
