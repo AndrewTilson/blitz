@@ -184,7 +184,7 @@ On Vertex AI, Claude has no server-side refusal fallback, so Blitz retries a ref
 
 ### ChatGPT subscription
 
-In this fork, open **Settings → AI Providers → Providers & keys → OpenAI** in the desktop app.
+Open **Settings → AI Providers → Providers & keys → OpenAI** in the desktop app.
 Choose **Continue with ChatGPT** and review the permissions in your browser. If you already
 authorized Blitz Plan on this PC, stop the old companion first and select **Use existing
 ChatGPT sign-in**. The native service handles model requests and refreshes the session.
