@@ -246,6 +246,34 @@ func TestSetProviderWithAuth(t *testing.T) {
 	assert.ErrorIs(t, err, secrets.ErrNotFound, "a refused change stored its key")
 }
 
+func TestChatGPTAuthSwitch(t *testing.T) {
+	_, store := keysEnv(t)
+	_, err := SetAPIKey("", "", "openai", "sk-old")
+	require.NoError(t, err)
+	choice := ProviderChoice{Provider: "openai", Model: "plan-model", Auth: &ProviderAuth{Method: "chatgpt"}}
+	_, err = SetProvider("", "", choice)
+	require.NoError(t, err)
+	cfg, err := Load("")
+	require.NoError(t, err)
+	assert.Equal(t, "chatgpt", cfg.LLM.OpenAI.Auth)
+	assert.Equal(t, "openai", cfg.LLM.Provider)
+	assert.Equal(t, "plan-model", cfg.ModelName())
+
+	choice.Key = "sk-rejected"
+	_, err = SetProvider("", "", choice)
+	assert.ErrorContains(t, err, "an API key is for signing in with api_key")
+	key, err := store.Get("global/llm.openai.api_key")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-old", key)
+
+	_, err = SetProvider("", "", ProviderChoice{Provider: "openai", KeepDefault: true, Auth: &ProviderAuth{Method: AuthAPIKey}})
+	require.NoError(t, err)
+	cfg, err = Load("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.LLM.OpenAI.Auth)
+	assert.Equal(t, "sk-old", cfg.LLM.OpenAI.APIKey)
+}
+
 func TestWriteSettingsFile(t *testing.T) {
 	keysEnv(t)
 	path, warnings, err := WriteSettingsFile("", "", "# mine\n[llm]\nprovider = \"openai\"\n[llm.openai]\napi_key = \"sk-plain\"\n[llm.typo]\nx = 1\n")
